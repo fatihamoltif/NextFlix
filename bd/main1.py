@@ -9,6 +9,8 @@ from .table_disque import TableDisque
 from .full_scan_disque import FullScanDisque
 from .index_hachage import IndexHachage
 from .jointure_index import JointureIndex
+from .jointure_tri_fusion import JointureTriFusion
+from .optimiseur import Optimiseur
 import random
 import time
 
@@ -140,6 +142,79 @@ def etape6() -> None:
 
 
 
+def etape2_tests() -> None:
+    print("\n ETAPE 2 : cas limites de la jointure double boucle \n")
+    gauche = table_depuis_liste([[1, 10], [2, 20], [2, 21], [9, 90]], 2)
+    droite = table_depuis_liste([[2, 200], [1, 100], [2, 201], [5, 500]], 2)
+    vide = table_depuis_liste([], 2)
+    sans = table_depuis_liste([[7, 0], [8, 0]], 2)
+    cas = [
+        ("cles repetees", gauche, droite),
+        ("aucune correspondance", sans, droite),
+        ("table gauche vide", vide, droite),
+        ("table droite vide", gauche, vide),
+    ]
+    for nom, g, d in cas:
+        res = executer(JointureDoubleBoucle(FullScanTableMemoire(g), FullScanTableMemoire(d), 0, 0))
+        print(f"{nom} : {res}")
+
+
+def etape6bis() -> None:
+    print("\n ETAPE 6 bis : jointure par tri fusion \n")
+    gauche = table_depuis_liste([[9, 90], [2, 20], [1, 10], [2, 21]], 2)
+    droite = table_depuis_liste([[2, 200], [5, 500], [1, 100], [2, 201]], 2)
+    vide = table_depuis_liste([], 2)
+    req = JointureTriFusion(FullScanTableMemoire(gauche), FullScanTableMemoire(droite), 0, 0)
+    print(req)
+    res = executer(req)
+    for ligne in res:
+        print(ligne)
+    attendu = executer(JointureDoubleBoucle(FullScanTableMemoire(gauche), FullScanTableMemoire(droite), 0, 0))
+    print("meme resultat que la double boucle :", sorted(res) == sorted(attendu))
+    print("table gauche vide :", executer(JointureTriFusion(FullScanTableMemoire(vide), FullScanTableMemoire(droite), 0, 0)))
+    print("table droite vide :", executer(JointureTriFusion(FullScanTableMemoire(gauche), FullScanTableMemoire(vide), 0, 0)))
+
+    rg = table_depuis_liste([[random.randrange(1000), i, 0] for i in range(1000)], 3)
+    rd = table_depuis_liste([[random.randrange(1000), i, 1] for i in range(1000)], 3)
+    tdd = TableDisque("donnees/table_tri.bin", 3)
+    tdd.ecrire(rd.valeurs)
+    debut = time.perf_counter()
+    res_tri = executer(JointureTriFusion(FullScanTableMemoire(rg), FullScanDisque(tdd, 100), 0, 0))
+    duree_tri = (time.perf_counter() - debut) * 1000
+    res_boucle = executer(JointureDoubleBoucle(FullScanTableMemoire(rg), FullScanDisque(tdd, 100), 0, 0))
+    print(f"tri fusion sur 1000 x 1000 : {len(res_tri)} tuples, {duree_tri:.2f} ms, "
+          f"memes resultats que la double boucle : {sorted(res_tri) == sorted(res_boucle)}")
+
+
+def etape7() -> None:
+    print("\n ETAPE 7 : optimiseur \n")
+    gauche = table_depuis_liste([[1, 10], [2, 20], [2, 21], [9, 90]], 2)
+    td1 = TableDisque("donnees/opt_droite.bin", 2)
+    td1.ecrire(table_depuis_liste([[2, 200], [1, 100], [2, 201], [5, 500]], 2).valeurs)
+    td2 = TableDisque("donnees/opt_autre.bin", 2)
+    td2.ecrire(table_depuis_liste([[100, 7], [200, 8], [201, 9]], 2).valeurs)
+    index1 = IndexHachage(td1, 0)
+    index1.construire()
+
+    jointure1 = JointureDoubleBoucle(FullScanTableMemoire(gauche), FullScanDisque(td1), 0, 0)
+    jointure2 = JointureDoubleBoucle(jointure1, FullScanDisque(td2), 3, 0)
+    plan = Projection(jointure2, [0, 3, 5])
+    print("plan initial :", plan)
+    avant = executer(plan)
+
+    optimiseur = Optimiseur([index1])
+    plan = optimiseur.optimiser(plan)
+    print("plan optimise :", plan)
+    print("jointures remplacees :", optimiseur.nb_remplacements)
+    apres = executer(plan)
+    for ligne in apres:
+        print(ligne)
+    print("meme resultat avant et apres optimisation :", sorted(avant) == sorted(apres))
+
+    sans_index = JointureDoubleBoucle(FullScanTableMemoire(gauche), FullScanDisque(td2), 0, 1)
+    print("sans index utilisable :", Optimiseur([index1]).optimiser(sans_index))
+
+
 def main() -> None:
     # Création des données
     r = TableMemoire(5)
@@ -204,10 +279,13 @@ def main() -> None:
         print(res)
     req.close()
 
+    etape2_tests()
     etape3()
     etape4()
     etape5()
     etape6()
+    etape6bis()
+    etape7()
 
 
 if __name__ == "__main__":

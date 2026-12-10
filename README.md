@@ -27,11 +27,15 @@ Le programme exécute les tests de chaque étape. Les fichiers de tables sont cr
 | `bd/full_scan_disque.py` | Étapes 3 et 4 : parcours séquentiel par blocs avec compteurs |
 | `bd/index_hachage.py` | Étape 5 : index par hachage en mémoire |
 | `bd/jointure_index.py` | Étape 6 : jointure utilisant l'index de la table interne |
+| `bd/jointure_tri_fusion.py` | Étape 6 bis : jointure par tri-fusion |
+| `bd/optimiseur.py` | Étape 7 : remplacement des jointures par des jointures indexées |
 | `bd/main1.py` | Exemples et tests |
 
 ## Étape 2 — Jointure par double boucle
 
 Le tuple résultat contient les attributs gauches puis les attributs droits. La source droite est fermée puis rouverte pour chaque tuple gauche (pas de `rewind()`). Pour Ng et Nd tuples, le coût est de l'ordre de Ng × Nd comparaisons, et la table droite est relue Ng fois.
+
+Cas testés : clés répétées, aucune correspondance, table gauche vide, table droite vide.
 
 ## Étape 3 — Format de fichier et TableDisque
 
@@ -81,3 +85,26 @@ Comparaison sur deux tables de 1 000 tuples (clés entre 0 et 999) :
 | Jointure indexée | 1 010 tuples internes lus | ~1.5 + 0.8 de construction de l'index |
 
 La double boucle coûte Ng × Nd. La jointure indexée coûte la construction de l'index (un parcours de la table interne) plus Ng recherches et la lecture des tuples correspondants. Elle n'est pas toujours plus rapide : si la clé est peu sélective (beaucoup de correspondances), on relit beaucoup de tuples un par un, et si la jointure n'est faite qu'une fois sur une petite table, construire l'index peut coûter plus que ce qu'il fait gagner.
+
+## Étape 6 bis — Jointure par tri-fusion
+
+Pour joindre R(A, B) et S(C, D) sur R.B = S.C, `JointureTriFusion` procède en deux phases :
+
+1. Tri : à `open()`, les deux sources sont lues entièrement et triées sur leur attribut de jointure.
+2. Fusion : on avance dans les deux listes triées en même temps. Tant que la clé de droite est plus petite que la clé de gauche, on avance à droite. Quand les clés sont égales, on prend le groupe des tuples droits ayant cette clé et on le combine avec le tuple gauche. Le pointeur droit ne recule jamais au-delà du début du groupe, ce qui gère les clés répétées des deux côtés.
+
+Un index n'est pas indispensable : il suffit que les deux relations soient triées, ce qu'on obtient en les triant avant la fusion (ici en mémoire, sur disque on utiliserait un tri externe).
+
+Coûts, pour N et M tuples :
+- sans index : tri en N log N + M log M, puis fusion en N + M (plus le nombre de tuples produits) ;
+- avec un index ordonné (B+) sur les attributs de jointure : les tuples peuvent être lus déjà triés, il ne reste que la fusion en N + M. Un index par hachage n'aide pas car il ne conserve pas l'ordre des clés.
+
+Sur deux tables de 1 000 tuples, la tri-fusion prend environ 10 ms, contre environ 1 000 ms pour la double boucle, avec les mêmes résultats.
+
+## Étape 7 — Optimiseur
+
+`Optimiseur(index)` reçoit la liste des index disponibles. `optimiser(plan)` parcourt l'arbre d'opérateurs récursivement (filtres, projections, jointures). Pour chaque jointure (double boucle ou tri-fusion), si la source droite est un `FullScanDisque` dont la table possède un index sur l'attribut de jointure, la jointure est remplacée par une `JointureIndex` qui garde la source gauche comme relation externe. Le format du résultat (attributs gauches puis droits) ne change pas, donc les opérateurs au-dessus fonctionnent toujours. Le nouvel arbre est renvoyé et le nombre de remplacements est compté.
+
+Limite : seule la table droite est examinée. Utiliser un index sur la table gauche demanderait d'inverser la jointure puis de réordonner les attributs du résultat.
+
+Le test du main vérifie que le plan optimisé donne le même résultat que le plan initial, et qu'une jointure sans index utilisable n'est pas modifiée.
